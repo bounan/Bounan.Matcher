@@ -18,18 +18,19 @@ class AudioProvider:
 
     _DELETE_TEMP_FILES = True  # Set to False for debugging purposes
 
-    _truncated_durations_per_episode: list[float] = []
-    _initialized: bool = False
-    _completed: bool = False
-
     _playlists: list[m3u8.M3U8]
-    _opening: bool
+    _openings: list[bool]
     _files_dir: str
 
-    def __init__(self, playlists: list[m3u8.M3U8], opening: bool, files_dir: str):
+    def __init__(self, playlists: list[m3u8.M3U8], opening: bool | list[bool], files_dir: str):
         self._playlists = playlists
-        self._opening = opening
+        self._openings = [opening] * len(playlists) if isinstance(opening, bool) else list(opening)
+        if len(self._openings) != len(playlists):
+            raise ValueError("Each playlist must have a crop direction")
         self._files_dir = files_dir
+        self._truncated_durations_per_episode: list[float] = []
+        self._initialized = False
+        self._completed = False
 
     def get_iterator(self) -> Iterator[tuple[str, float, float]]:
         """Generator that downloads and merges .wav files for each playlist."""
@@ -42,7 +43,7 @@ class AudioProvider:
 
         config_dict = Config.export()
         with PreRequestQueue[[m3u8.M3U8, bool, int, str], tuple[str, float]](config_dict) as queue:
-            queue.pre_request(0, self._get_wav, self._playlists[0], self._opening, 0, self._files_dir)
+            queue.pre_request(0, self._get_wav, self._playlists[0], self._openings[0], 0, self._files_dir)
 
             for i, playlist in enumerate(self._playlists):
 
@@ -51,10 +52,10 @@ class AudioProvider:
                 if i + 1 < len(self._playlists):
                     # Start next download in advance
                     queue.pre_request(i + 1, self._get_wav,
-                                      self._playlists[i + 1], self._opening, i + 1, self._files_dir)
+                                      self._playlists[i + 1], self._openings[i + 1], i + 1, self._files_dir)
 
                 truncated_duration = min(segments_duration, Config.seconds_to_match)
-                offset = 0 if self._opening else max(segments_duration - Config.seconds_to_match, 0)
+                offset = 0 if self._openings[i] else max(segments_duration - Config.seconds_to_match, 0)
 
                 self._truncated_durations_per_episode.append(truncated_duration)
                 yield wav_path, offset, truncated_duration

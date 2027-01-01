@@ -34,7 +34,11 @@ def find_scenes(my_anime_list_id: int,
     if len(empty_playlist_indexes) > 0:
         logger.warning(f"Skipping empty episodes: {empty_playlist_indexes}")
 
-    found_scenes = _get_scenes_by_playlists(non_empty_playlists)
+    non_empty_episodes = [episode for episode, playlist in zip(episodes_to_process, playlists_and_durations)
+                          if playlist is not None]
+    found_scenes = (_get_scenes_by_playlists(non_empty_playlists, non_empty_episodes)
+                    if len(non_empty_playlists) >= 2
+                    else [Scenes(None, None, None) for _ in non_empty_playlists])
 
     all_scenes: list[Scenes] = list(found_scenes)
     for index in empty_playlist_indexes:
@@ -47,10 +51,13 @@ def find_scenes(my_anime_list_id: int,
     return result
 
 
-def _get_scenes_by_playlists(playlists_and_durations: list[tuple[M3U8, float]]) -> list[Scenes]:
+def _get_scenes_by_playlists(playlists_and_durations: list[tuple[M3U8, float]],
+                             episode_numbers: list[int]) -> list[Scenes]:
     openings = _get_openings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match))
     endings = _get_endings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match,
                                                               offset_calculator_max_ignored_trailing_positive_secs=15))
+
+    _try_first_episode_cross_match(playlists_and_durations, episode_numbers, openings, endings)
 
     result = []
     for (_, total_duration), opening, ending in zip(playlists_and_durations, openings, endings):
@@ -59,6 +66,81 @@ def _get_scenes_by_playlists(playlists_and_durations: list[tuple[M3U8, float]]) 
         result.append(rounded_scenes)
 
     return result
+
+
+def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, float]],
+                                   episode_numbers: list[int],
+                                   openings: list[Interval],
+                                   endings: list[Interval]) -> None:
+    """Match episode 1's tail against later openings when its own opening is missing."""
+    if 1 not in episode_numbers or len(openings) != len(episode_numbers) or len(endings) != len(episode_numbers):
+        return
+    first = episode_numbers.index(1)
+    if _valid_or_none(openings[first]) is not None:
+        return
+
+    later = [i for i, episode in enumerate(episode_numbers)
+             if episode > 1 and _valid_or_none(openings[i]) is not None][:max(2, Config.episodes_to_match - 1)]
+    if len(later) < 2:
+        return
+
+    indices = [first, *later]
+    selected = [playlists_and_durations[i] for i in indices]
+    try:
+        matches = _get_cross_matches(selected)
+    except Exception:
+        logger.exception("Cross-matching failed; keeping the standard scene results")
+        return
+    if len(matches) != len(indices):
+        return
+
+    anchor = _valid_or_none(matches[0])
+    if anchor is None or not 0 <= anchor.start < anchor.end <= selected[0][1]:
+        return
+    existing_ending = _valid_or_none(endings[first])
+    if existing_ending is not None and not _overlaps(existing_ending, anchor):
+        return
+
+    agreed = [(i, match) for i, match in zip(later, matches[1:])
+              if match is not None and _valid_or_none(match) is not None
+              and 0 <= match.start < match.end <= playlists_and_durations[i][1]
+              and _overlaps(openings[i], match)]
+    if len(agreed) < 2:
+        return
+
+    logger.info("Matched episode 1's ending to %s later openings", len(agreed))
+    endings[first] = anchor
+    for i, match in agreed:
+        openings[i] = match
+
+
+def _overlaps(left: Interval, right: Interval) -> bool:
+    overlap = min(left.end, right.end) - max(left.start, right.start)
+    return overlap >= 0.5 * min(left.end - left.start, right.end - right.start)
+
+
+def _get_cross_matches(playlists_and_durations: list[tuple[M3U8, float]]) -> list[Interval | None]:
+    playlists = [playlist for playlist, _ in playlists_and_durations]
+    with tempfile.TemporaryDirectory(dir=Config.temp_dir) as temp_dir:
+        # The first crop is the tail of episode 1; the rest are episode heads.
+        provider = AudioProvider(playlists, [False, *([True] * (len(playlists) - 1))], temp_dir)
+        raw = recognise_from_audio_files_with_offsets(
+            provider.get_iterator(), SirConfig(series_window=len(playlists)))
+        durations = provider.truncated_durations
+        if len(raw) != len(playlists) or len(durations) != len(playlists):
+            return []
+
+        result: list[Interval | None] = []
+        for i, (interval, crop_duration, (_, total_duration)) in enumerate(
+                zip(raw, durations, playlists_and_durations)):
+            if (not math.isfinite(interval.start) or not math.isfinite(interval.end)
+                    or not 0 <= interval.start < interval.end <= crop_duration):
+                result.append(None)
+                continue
+            # SIR returns offsets relative to each crop.
+            offset = total_duration - crop_duration if i == 0 else 0
+            result.append(Interval(interval.start + offset, interval.end + offset))
+        return result
 
 
 def _get_playlist_and_duration(my_anime_list_id: int,
