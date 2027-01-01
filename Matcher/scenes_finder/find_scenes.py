@@ -82,11 +82,44 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
     if _valid_or_none(openings[first]) is not None:
         return
 
-    later = list({episode: i for i, episode in enumerate(episode_numbers)
-                  if episode > 1 and _valid_or_none(openings[i]) is not None}.values())
-    later = later[:max(2, Config.episodes_to_match - 1)]
+    later = list({episode: i for i, episode in enumerate(episode_numbers) if episode > 1}.values())
     if len(later) < 2:
         return
+
+    confirmed = [i for i in later if _valid_or_none(openings[i]) is not None]
+    if len(confirmed) >= 2 and _apply_first_episode_cross_match(
+        playlists_and_durations, first, confirmed[:max(2, Config.episodes_to_match - 1)], openings, openings, endings
+    ):
+        return
+
+    if len(confirmed) == len(later):
+        return
+
+    # A later opening may have only one peer when episode 1 has its opening at the tail.
+    # Keep these weaker results private until two direct tail/head matches confirm them.
+    try:
+        provisional = _get_openings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match,
+                                                                       min_confirming_episodes=1))
+    except Exception:
+        logger.exception("Could not obtain cross-match candidates; keeping the standard scene results")
+        return
+    if len(provisional) != len(openings):
+        return
+
+    candidates = [opening if _valid_or_none(opening) is not None else candidate
+                  for opening, candidate in zip(openings, provisional)]
+    additional = [i for i in later if i not in confirmed and _valid_or_none(candidates[i]) is not None]
+    if not additional or len(confirmed) + len(additional) < 2:
+        return
+    _apply_first_episode_cross_match(playlists_and_durations, first,
+                                     (confirmed + additional)[:max(2, Config.episodes_to_match - 1)],
+                                     candidates, openings, endings)
+
+
+def _apply_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, float]], first: int,
+                                     later: list[int], candidates_openings: list[Interval],
+                                     openings: list[Interval], endings: list[Interval]) -> bool:
+    """Publish only candidates directly confirmed against the same episode-1 tail interval."""
 
     indices = [first, *later]
     selected = [playlists_and_durations[i] for i in indices]
@@ -94,16 +127,16 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
         matches = _get_cross_matches(selected)
     except Exception:
         logger.exception("Cross-matching failed; keeping the standard scene results")
-        return
+        return False
     if len(matches) != len(later):
-        return
+        return False
 
     candidates = [(i, pair[0], pair[1]) for i, pair in zip(later, matches)
                   if pair is not None
                   and _valid_or_none(pair[0]) is not None and _valid_or_none(pair[1]) is not None
                   and 0 <= pair[0].start < pair[0].end <= selected[0][1]
                   and 0 <= pair[1].start < pair[1].end <= playlists_and_durations[i][1]
-                  and _overlaps(openings[i], pair[1])]
+                  and _overlaps(candidates_openings[i], pair[1])]
     # Every candidate comes from a direct episode-1/later-episode comparison.
     # Require mutually consistent intervals on episode 1's timeline.
     agreed: list[tuple[int, Interval, Interval]] = []
@@ -115,17 +148,18 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
         if len(group) > len(agreed):
             agreed = group
     if len(agreed) < 2:
-        return
+        return False
 
     anchor = Interval(median(pair[1].start for pair in agreed), median(pair[1].end for pair in agreed))
     existing_ending = _valid_or_none(endings[first])
     if existing_ending is not None and not _overlaps(existing_ending, anchor):
-        return
+        return False
 
     logger.info("Matched episode 1's ending to %s later openings", len(agreed))
     endings[first] = anchor
     for i, _, opening in agreed:
         openings[i] = opening
+    return True
 
 
 def _overlaps(left: Interval, right: Interval) -> bool:

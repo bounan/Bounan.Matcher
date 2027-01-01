@@ -25,6 +25,34 @@ class CrossMatchTests(unittest.TestCase):
         cross.assert_called_once()
 
     @patch.object(finder, '_get_cross_matches')
+    @patch.object(finder, '_get_endings')
+    @patch.object(finder, '_get_openings')
+    def test_three_episodes_confirm_provisional_openings_with_first_tail(self, openings, endings, cross):
+        openings.side_effect = [[self.missing] * 3,
+                                [self.missing, Interval(0, 90), Interval(5, 95)]]
+        endings.return_value = [self.missing] * 3
+        cross.return_value = [(Interval(1090, 1180), Interval(0, 90)),
+                              (Interval(1091, 1181), Interval(5, 95))]
+        scenes = finder._get_scenes_by_playlists(self.playlists[:3], [1, 2, 3])
+        self.assertIsNone(scenes[0].opening)
+        self.assertEqual(scenes[0].ending, Interval(1090.5, 1180.5))
+        self.assertEqual(scenes[1].opening, Interval(0, 90))
+        self.assertEqual(scenes[2].opening, Interval(5, 95))
+        self.assertEqual([call.args[1].min_confirming_episodes for call in openings.call_args_list], [2, 1])
+        cross.assert_called_once_with(self.playlists[:3])
+
+    @patch.object(finder, '_get_cross_matches')
+    @patch.object(finder, '_get_openings')
+    def test_unconfirmed_candidates_are_never_published_without_agreement(self, openings, cross):
+        standard = [self.missing] * 3
+        endings = [self.missing] * 3
+        openings.return_value = [self.missing, Interval(0, 90), Interval(5, 95)]
+        cross.return_value = [(Interval(1090, 1180), Interval(0, 90)),
+                              (Interval(990, 1080), Interval(5, 95))]
+        finder._try_first_episode_cross_match(self.playlists[:3], [1, 2, 3], standard, endings)
+        self.assertTrue(all(math.isnan(value.start) for value in standard + endings))
+
+    @patch.object(finder, '_get_cross_matches')
     def test_skips_without_episode_one_or_when_it_has_an_opening(self, cross):
         finder._try_first_episode_cross_match(self.playlists, [2, 3, 4, 5], self.openings, self.endings)
         self.openings[0] = Interval(0, 90)
