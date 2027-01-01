@@ -14,7 +14,6 @@ from Matcher.clients.loanapi_client import get_video
 from Matcher.config.config import Config
 from Matcher.helpers.not_none import not_none
 from Matcher.scenes_finder.audio_provider import AudioProvider
-from Matcher.scenes_finder.confirmed_recognition import recognise_confirmed
 
 logger = logging.getLogger(__name__)
 
@@ -54,10 +53,12 @@ def find_scenes(my_anime_list_id: int,
 
 def _get_scenes_by_playlists(playlists_and_durations: list[tuple[M3U8, float]],
                              episode_numbers: list[int]) -> list[Scenes]:
-    openings = _get_openings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match), episode_numbers)
+    min_confirming_episodes = max(1, min(2, len(set(episode_numbers)) - 1))
+    openings = _get_openings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match,
+                                                               min_confirming_episodes=min_confirming_episodes))
     endings = _get_endings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match,
-                                                              offset_calculator_max_ignored_trailing_positive_secs=15),
-                           episode_numbers)
+                                                              min_confirming_episodes=min_confirming_episodes,
+                                                              offset_calculator_max_ignored_trailing_positive_secs=15))
 
     _try_first_episode_cross_match(playlists_and_durations, episode_numbers, openings, endings)
 
@@ -192,13 +193,12 @@ def _get_playlist_and_duration(my_anime_list_id: int,
     return playlist, total_duration
 
 
-def _get_openings(playlists_and_durations: list[tuple[M3U8, float]], sir_config: SirConfig,
-                  episode_numbers: list[int]) -> list[Interval]:
+def _get_openings(playlists_and_durations: list[tuple[M3U8, float]], sir_config: SirConfig) -> list[Interval]:
     playlists = [playlist for playlist, _ in playlists_and_durations]
     with tempfile.TemporaryDirectory(dir=Config.temp_dir) as temp_dir:
         wav_processor = AudioProvider(playlists, True, temp_dir)
         opening_iter = wav_processor.get_iterator()
-        lib_openings = recognise_confirmed(opening_iter, sir_config, episode_numbers)
+        lib_openings = recognise_from_audio_files_with_offsets(opening_iter, sir_config)
         openings = [Interval(opening.start, opening.end) for opening in lib_openings]
 
         truncated_durations = wav_processor.truncated_durations
@@ -207,15 +207,14 @@ def _get_openings(playlists_and_durations: list[tuple[M3U8, float]], sir_config:
     return fixed_openings
 
 
-def _get_endings(playlists_and_durations: list[tuple[M3U8, float]], sir_config: SirConfig,
-                 episode_numbers: list[int]) -> list[Interval]:
+def _get_endings(playlists_and_durations: list[tuple[M3U8, float]], sir_config: SirConfig) -> list[Interval]:
     playlists = [playlist for playlist, _ in playlists_and_durations]
     with tempfile.TemporaryDirectory(dir=Config.temp_dir) as temp_dir:
         wav_processor = AudioProvider(playlists, False, temp_dir)
         ending_iter = wav_processor.get_iterator()
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            lib_endings = recognise_confirmed(ending_iter, sir_config, episode_numbers)
+            lib_endings = recognise_from_audio_files_with_offsets(ending_iter, sir_config)
             endings = [Interval(ending.start, ending.end) for ending in lib_endings]
 
         truncated_durations = wav_processor.truncated_durations
