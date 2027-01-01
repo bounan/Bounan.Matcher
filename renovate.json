@@ -3,6 +3,7 @@
   "extends": ["config:best-practices"],
   "timezone": "UTC",
   "schedule": ["* * * * 5"],
+  "automergeSchedule": ["* * * * 5"],
   "dependencyDashboard": true,
   "prHourlyLimit": 0,
   "prConcurrentLimit": 3,
