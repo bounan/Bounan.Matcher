@@ -86,40 +86,26 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
     if len(later) < 2:
         return
 
+    candidates_openings = openings
     confirmed = [i for i in later if _valid_or_none(openings[i]) is not None]
-    if len(confirmed) >= 2 and _apply_first_episode_cross_match(
-        playlists_and_durations, first, confirmed[:max(2, Config.episodes_to_match - 1)], openings, openings, endings
-    ):
-        return
+    if len(confirmed) < 2:
+        # Episode 1's opening may be at the tail, leaving only one peer per later head.
+        # Keep these provisional results private until the tail confirms them.
+        try:
+            provisional = _get_openings(playlists_and_durations,
+                                        SirConfig(series_window=Config.episodes_to_match, min_confirming_episodes=1))
+        except Exception:
+            logger.exception("Could not obtain cross-match candidates; keeping the standard scene results")
+            return
+        if len(provisional) != len(openings):
+            return
+        candidates_openings = [opening if _valid_or_none(opening) is not None else candidate
+                              for opening, candidate in zip(openings, provisional)]
 
-    if len(confirmed) == len(later):
+    later = [i for i in later if _valid_or_none(candidates_openings[i]) is not None]
+    later = later[:max(2, Config.episodes_to_match - 1)]
+    if len(later) < 2:
         return
-
-    # A later opening may have only one peer when episode 1 has its opening at the tail.
-    # Keep these weaker results private until two direct tail/head matches confirm them.
-    try:
-        provisional = _get_openings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match,
-                                                                       min_confirming_episodes=1))
-    except Exception:
-        logger.exception("Could not obtain cross-match candidates; keeping the standard scene results")
-        return
-    if len(provisional) != len(openings):
-        return
-
-    candidates = [opening if _valid_or_none(opening) is not None else candidate
-                  for opening, candidate in zip(openings, provisional)]
-    additional = [i for i in later if i not in confirmed and _valid_or_none(candidates[i]) is not None]
-    if not additional or len(confirmed) + len(additional) < 2:
-        return
-    _apply_first_episode_cross_match(playlists_and_durations, first,
-                                     (confirmed + additional)[:max(2, Config.episodes_to_match - 1)],
-                                     candidates, openings, endings)
-
-
-def _apply_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, float]], first: int,
-                                     later: list[int], candidates_openings: list[Interval],
-                                     openings: list[Interval], endings: list[Interval]) -> bool:
-    """Publish only candidates directly confirmed against the same episode-1 tail interval."""
 
     indices = [first, *later]
     selected = [playlists_and_durations[i] for i in indices]
@@ -127,9 +113,9 @@ def _apply_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, f
         matches = _get_cross_matches(selected)
     except Exception:
         logger.exception("Cross-matching failed; keeping the standard scene results")
-        return False
+        return
     if len(matches) != len(later):
-        return False
+        return
 
     candidates = [(i, pair[0], pair[1]) for i, pair in zip(later, matches)
                   if pair is not None
@@ -148,18 +134,17 @@ def _apply_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, f
         if len(group) > len(agreed):
             agreed = group
     if len(agreed) < 2:
-        return False
+        return
 
     anchor = Interval(median(pair[1].start for pair in agreed), median(pair[1].end for pair in agreed))
     existing_ending = _valid_or_none(endings[first])
     if existing_ending is not None and not _overlaps(existing_ending, anchor):
-        return False
+        return
 
     logger.info("Matched episode 1's ending to %s later openings", len(agreed))
     endings[first] = anchor
     for i, _, opening in agreed:
         openings[i] = opening
-    return True
 
 
 def _overlaps(left: Interval, right: Interval) -> bool:

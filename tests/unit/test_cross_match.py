@@ -53,6 +53,15 @@ class CrossMatchTests(unittest.TestCase):
         self.assertTrue(all(math.isnan(value.start) for value in standard + endings))
 
     @patch.object(finder, '_get_cross_matches')
+    @patch.object(finder, '_get_openings')
+    def test_uses_confirmed_openings_without_another_sir_pass(self, openings, cross):
+        cross.return_value = [None, None]
+        standard = [self.missing, Interval(0, 90), Interval(5, 95)]
+        finder._try_first_episode_cross_match(self.playlists[:3], [1, 2, 3], standard, [self.missing] * 3)
+        openings.assert_not_called()
+        cross.assert_called_once_with(self.playlists[:3])
+
+    @patch.object(finder, '_get_cross_matches')
     def test_skips_without_episode_one_or_when_it_has_an_opening(self, cross):
         finder._try_first_episode_cross_match(self.playlists, [2, 3, 4, 5], self.openings, self.endings)
         self.openings[0] = Interval(0, 90)
