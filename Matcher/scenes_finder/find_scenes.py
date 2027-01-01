@@ -79,8 +79,9 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
     if _valid_or_none(openings[first]) is not None:
         return
 
-    later = [i for i, episode in enumerate(episode_numbers)
-             if episode > 1 and _valid_or_none(openings[i]) is not None][:max(2, Config.episodes_to_match - 1)]
+    later = list({episode: i for i, episode in enumerate(episode_numbers)
+                  if episode > 1 and _valid_or_none(openings[i]) is not None}.values())
+    later = later[:max(2, Config.episodes_to_match - 1)]
     if len(later) < 2:
         return
 
@@ -91,27 +92,37 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
     except Exception:
         logger.exception("Cross-matching failed; keeping the standard scene results")
         return
-    if len(matches) != len(indices):
+    if len(matches) != len(later):
         return
 
-    anchor = _valid_or_none(matches[0])
-    if anchor is None or not 0 <= anchor.start < anchor.end <= selected[0][1]:
+    candidates = [(i, pair[0], pair[1]) for i, pair in zip(later, matches)
+                  if pair is not None
+                  and _valid_or_none(pair[0]) is not None and _valid_or_none(pair[1]) is not None
+                  and 0 <= pair[0].start < pair[0].end <= selected[0][1]
+                  and 0 <= pair[1].start < pair[1].end <= playlists_and_durations[i][1]
+                  and _overlaps(openings[i], pair[1])]
+    # Every candidate comes from a direct episode-1/later-episode comparison.
+    # Require mutually consistent intervals on episode 1's timeline.
+    agreed: list[tuple[int, Interval, Interval]] = []
+    for seed in candidates:
+        group = [seed]
+        for candidate in candidates:
+            if candidate != seed and all(_same_anchor(candidate[1], member[1]) for member in group):
+                group.append(candidate)
+        if len(group) > len(agreed):
+            agreed = group
+    if len(agreed) < 2:
         return
+
+    anchor = Interval(median(pair[1].start for pair in agreed), median(pair[1].end for pair in agreed))
     existing_ending = _valid_or_none(endings[first])
     if existing_ending is not None and not _overlaps(existing_ending, anchor):
         return
 
-    agreed = [(i, match) for i, match in zip(later, matches[1:])
-              if match is not None and _valid_or_none(match) is not None
-              and 0 <= match.start < match.end <= playlists_and_durations[i][1]
-              and _overlaps(openings[i], match)]
-    if len(agreed) < 2:
-        return
-
     logger.info("Matched episode 1's ending to %s later openings", len(agreed))
     endings[first] = anchor
-    for i, match in agreed:
-        openings[i] = match
+    for i, _, opening in agreed:
+        openings[i] = opening
 
 
 def _overlaps(left: Interval, right: Interval) -> bool:
@@ -119,28 +130,42 @@ def _overlaps(left: Interval, right: Interval) -> bool:
     return overlap >= 0.5 * min(left.end - left.start, right.end - right.start)
 
 
-def _get_cross_matches(playlists_and_durations: list[tuple[M3U8, float]]) -> list[Interval | None]:
+def _same_anchor(left: Interval, right: Interval) -> bool:
+    overlap = min(left.end, right.end) - max(left.start, right.start)
+    return (abs(left.start - right.start) <= 5 and abs(left.end - right.end) <= 5
+            and overlap >= 0.8 * max(left.end - left.start, right.end - right.start))
+
+
+def _get_cross_matches(playlists_and_durations: list[tuple[M3U8, float]]) -> list[tuple[Interval, Interval] | None]:
     playlists = [playlist for playlist, _ in playlists_and_durations]
     with tempfile.TemporaryDirectory(dir=Config.temp_dir) as temp_dir:
-        # The first crop is the tail of episode 1; the rest are episode heads.
-        provider = AudioProvider(playlists, [False, *([True] * (len(playlists) - 1))], temp_dir)
-        raw = recognise_from_audio_files_with_offsets(
-            provider.get_iterator(), SirConfig(series_window=len(playlists)))
-        durations = provider.truncated_durations
-        if len(raw) != len(playlists) or len(durations) != len(playlists):
+        # Keep the downloaded crops until all direct comparisons have finished.
+        provider = AudioProvider(playlists, [False, *([True] * (len(playlists) - 1))],
+                                 temp_dir, delete_files=False)
+        crops = list(provider.get_iterator())
+        if len(crops) != len(playlists):
             return []
 
-        result: list[Interval | None] = []
-        for i, (interval, crop_duration, (_, total_duration)) in enumerate(
-                zip(raw, durations, playlists_and_durations)):
-            if (not math.isfinite(interval.start) or not math.isfinite(interval.end)
-                    or not 0 <= interval.start < interval.end <= crop_duration):
-                result.append(None)
+        results: list[tuple[Interval, Interval] | None] = []
+        for i, crop in enumerate(crops[1:], start=1):
+            try:
+                raw = recognise_from_audio_files_with_offsets(iter([crops[0], crop]), SirConfig(series_window=1))
+            except Exception:
+                logger.exception("Direct cross-match failed for crop %s", i)
+                results.append(None)
+                continue
+            if len(raw) != 2 or any(
+                not math.isfinite(interval.start) or not math.isfinite(interval.end)
+                or not 0 <= interval.start < interval.end <= item[2]
+                for interval, item in zip(raw, (crops[0], crop))
+            ):
+                results.append(None)
                 continue
             # SIR returns offsets relative to each crop.
-            offset = total_duration - crop_duration if i == 0 else 0
-            result.append(Interval(interval.start + offset, interval.end + offset))
-        return result
+            offset = playlists_and_durations[0][1] - crops[0][2]
+            results.append((Interval(raw[0].start + offset, raw[0].end + offset),
+                            Interval(raw[1].start, raw[1].end)))
+        return results
 
 
 def _get_playlist_and_duration(my_anime_list_id: int,

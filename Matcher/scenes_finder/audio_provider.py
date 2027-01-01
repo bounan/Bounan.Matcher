@@ -16,18 +16,18 @@ logger = logging.getLogger(__name__)
 class AudioProvider:
     """Class that downloads and merges audio segments into a single wav file."""
 
-    _DELETE_TEMP_FILES = True  # Set to False for debugging purposes
-
     _playlists: list[m3u8.M3U8]
     _openings: list[bool]
     _files_dir: str
 
-    def __init__(self, playlists: list[m3u8.M3U8], opening: bool | list[bool], files_dir: str):
+    def __init__(self, playlists: list[m3u8.M3U8], opening: bool | list[bool], files_dir: str,
+                 *, delete_files: bool = True):
         self._playlists = playlists
         self._openings = [opening] * len(playlists) if isinstance(opening, bool) else list(opening)
         if len(self._openings) != len(playlists):
             raise ValueError("Each playlist must have a crop direction")
         self._files_dir = files_dir
+        self._delete_files = delete_files
         self._truncated_durations_per_episode: list[float] = []
         self._initialized = False
         self._completed = False
@@ -60,7 +60,7 @@ class AudioProvider:
                 self._truncated_durations_per_episode.append(truncated_duration)
                 yield wav_path, offset, truncated_duration
 
-                if self._DELETE_TEMP_FILES and os.path.exists(wav_path):
+                if self._delete_files and os.path.exists(wav_path):
                     os.remove(wav_path)
 
         self._completed = True
