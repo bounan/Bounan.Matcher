@@ -1,24 +1,27 @@
+FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
+
 FROM nvidia/cuda:12.9.2-cudnn-devel-ubuntu24.04@sha256:5a480db8cbf90098ca816d7e77f07ce5cb4c43353530b6a84915c2dd99c4e0b6
 
 ARG DEBIAN_FRONTEND=noninteractive
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV UV_PYTHON_INSTALL_DIR=/opt/python
+ENV UV_PYTHON_PREFERENCE=only-managed
 ENV PATH="/opt/venv/bin:${PATH}"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         ffmpeg \
-        python3.12 \
-        python3-venv \
-        python3-pip \
     && rm -rf /var/lib/apt/lists/*
 
-RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip
+COPY --from=uv /uv /usr/local/bin/uv
+
+RUN uv python install 3.15.3 \
+    && uv venv --python 3.15.3 /opt/venv
 
 COPY Matcher/requirements.txt /app/Matcher/requirements.txt
-RUN /opt/venv/bin/pip install --no-cache-dir -r /app/Matcher/requirements.txt
+RUN uv pip install --python /opt/venv/bin/python --no-cache -r /app/Matcher/requirements.txt
 
 WORKDIR /app
 

@@ -10,7 +10,7 @@ from Matcher.clients import sqs_client, animan_client
 from Matcher.clients.loanapi_client import get_episodes
 from Matcher.config.config import Config
 from Matcher.matcher_logger import setup_logging
-from Matcher.scenes_finder.find_scenes import find_scenes
+lazy from Matcher.scenes_finder.find_scenes import find_scenes
 
 logger = logging.getLogger(__name__)
 
