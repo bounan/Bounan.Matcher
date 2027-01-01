@@ -1,9 +1,15 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:best-practices"],
+  "extends": [
+    "config:best-practices"
+  ],
   "timezone": "UTC",
-  "schedule": ["* * * * 5"],
-  "automergeSchedule": ["* * * * 5"],
+  "schedule": [
+    "* * * * 5"
+  ],
+  "automergeSchedule": [
+    "* * * * 5"
+  ],
   "dependencyDashboard": {
     "enabled": true
   },
@@ -16,8 +22,25 @@
   "packageRules": [
     {
       "description": "Group non-major dependency updates",
-      "matchUpdateTypes": ["digest", "patch", "minor"],
+      "matchUpdateTypes": [
+        "digest",
+        "patch",
+        "minor"
+      ],
       "groupName": "all non-major dependencies"
+    },
+    {
+      "description": "Review CUDA major upgrades after GPU validation",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "nvidia/cuda"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "automerge": false
     }
   ]
 }
