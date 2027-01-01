@@ -45,7 +45,6 @@ class MatcherCdkStack(Stack):
         parameter = self._save_parameter(log_group, video_registered_queue, config)
         parameter.grant_read(user)
 
-        self._out("Config", json.dumps(config.to_dict()))
         self._out(
             "dotenv",
             f"AWS_ACCESS_KEY_ID={access_key.ref};\n"

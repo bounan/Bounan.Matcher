@@ -4,7 +4,9 @@
   "timezone": "UTC",
   "schedule": ["* * * * 5"],
   "automergeSchedule": ["* * * * 5"],
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "prHourlyLimit": 0,
   "prConcurrentLimit": 3,
   "platformAutomerge": false,
