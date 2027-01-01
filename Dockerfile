@@ -1,6 +1,6 @@
 FROM ghcr.io/astral-sh/uv:0.14.0 AS uv
 
-FROM nvidia/cuda:12.9.2-cudnn-devel-ubuntu24.04@sha256:5a480db8cbf90098ca816d7e77f07ce5cb4c43353530b6a84915c2dd99c4e0b6
+FROM nvidia/cuda:13.5.1-cudnn-devel-ubuntu24.04@sha256:4911635169eb95f61de7336c29d8cef4990505b423491c45c0a6c3518d8c37ef
 
 ARG DEBIAN_FRONTEND=noninteractive
 
