@@ -53,8 +53,11 @@ def find_scenes(my_anime_list_id: int,
 
 def _get_scenes_by_playlists(playlists_and_durations: list[tuple[M3U8, float]],
                              episode_numbers: list[int]) -> list[Scenes]:
-    openings = _get_openings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match))
+    min_confirming_episodes = max(1, min(2, len(set(episode_numbers)) - 1))
+    openings = _get_openings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match,
+                                                               min_confirming_episodes=min_confirming_episodes))
     endings = _get_endings(playlists_and_durations, SirConfig(series_window=Config.episodes_to_match,
+                                                              min_confirming_episodes=min_confirming_episodes,
                                                               offset_calculator_max_ignored_trailing_positive_secs=15))
 
     _try_first_episode_cross_match(playlists_and_durations, episode_numbers, openings, endings)
@@ -79,8 +82,27 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
     if _valid_or_none(openings[first]) is not None:
         return
 
-    later = list({episode: i for i, episode in enumerate(episode_numbers)
-                  if episode > 1 and _valid_or_none(openings[i]) is not None}.values())
+    later = list({episode: i for i, episode in enumerate(episode_numbers) if episode > 1}.values())
+    if len(later) < 2:
+        return
+
+    candidates_openings = openings
+    confirmed = [i for i in later if _valid_or_none(openings[i]) is not None]
+    if len(confirmed) < 2:
+        # Episode 1's opening may be at the tail, leaving only one peer per later head.
+        # Keep these provisional results private until the tail confirms them.
+        try:
+            provisional = _get_openings(playlists_and_durations,
+                                        SirConfig(series_window=Config.episodes_to_match, min_confirming_episodes=1))
+        except Exception:
+            logger.exception("Could not obtain cross-match candidates; keeping the standard scene results")
+            return
+        if len(provisional) != len(openings):
+            return
+        candidates_openings = [opening if _valid_or_none(opening) is not None else candidate
+                              for opening, candidate in zip(openings, provisional)]
+
+    later = [i for i in later if _valid_or_none(candidates_openings[i]) is not None]
     later = later[:max(2, Config.episodes_to_match - 1)]
     if len(later) < 2:
         return
@@ -100,7 +122,7 @@ def _try_first_episode_cross_match(playlists_and_durations: list[tuple[M3U8, flo
                   and _valid_or_none(pair[0]) is not None and _valid_or_none(pair[1]) is not None
                   and 0 <= pair[0].start < pair[0].end <= selected[0][1]
                   and 0 <= pair[1].start < pair[1].end <= playlists_and_durations[i][1]
-                  and _overlaps(openings[i], pair[1])]
+                  and _overlaps(candidates_openings[i], pair[1])]
     # Every candidate comes from a direct episode-1/later-episode comparison.
     # Require mutually consistent intervals on episode 1's timeline.
     agreed: list[tuple[int, Interval, Interval]] = []
