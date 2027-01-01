@@ -15,8 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m venv /opt/venv \
-    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/venv/bin/pip install --no-cache-dir cupy-cuda12x
+    && /opt/venv/bin/pip install --no-cache-dir --upgrade pip
 
 COPY Matcher/requirements.txt /app/Matcher/requirements.txt
 RUN /opt/venv/bin/pip install --no-cache-dir -r /app/Matcher/requirements.txt
